@@ -1,11 +1,11 @@
 # Caddyfile Editor
 
-A lightweight, locally-hosted web editor for your Caddyfile using the Monaco Editor (powerful editing experience originally from VS Code) that is hosted by the same Caddy instance that you're editing. It validates configuration syntax and catches errors directly via `caddy validate` before reloading your server. 
+A lightweight, locally-hosted web editor for your Caddyfile using the Monaco Editor (powerful editing experience originally from VS Code) that is hosted by the same Caddy instance that you're editing. It formats and validates the configuration with `caddy fmt` and `caddy validate`, writes it atomically, then reloads your server. 
 
 ![Caddyfile Editor](screen.png)
 
 ## Requirements
-- Python 3.6+ (For the minimal zero-dependency backend API)
+- Python 3.7+ (For the minimal zero-dependency backend API)
 - Caddy 2.x
 
 ## Setup Instructions
@@ -30,19 +30,39 @@ Reload Caddy once manually to apply this change:
 caddy reload --config /etc/caddy/Caddyfile
 ```
 
-### 2. Grant Permissions to the Caddyfile
-For the editor to work without running as root, the `caddy` user needs permission to write to your `Caddyfile`. 
+### 2. Grant Permissions to the Caddyfile (atomic writes)
+The editor validates the config in a temporary file, then writes the result **atomically** to your `Caddyfile` (temp file in the same directory, then rename). An atomic rename requires write access to the **directory**, not just to the file. The recommended way is a targeted ACL, so `/etc/caddy` stays owned by root and `/etc/caddy/Caddyfile` remains the single source of truth.
 
 ```bash
-# Assuming caddy is the user that runs your Caddy instance
+# Assuming the backend runs as the 'caddy' user (see the service unit below).
+# The backend user must be able to write the file itself:
 sudo chown caddy:caddy /etc/caddy/Caddyfile
+
+# ...and to create/rename entries in the directory (for the atomic rename).
+# Install the 'acl' package first if 'setfacl' is not available
+# (e.g. "apt install acl" or "apk add acl").
+sudo setfacl -m u:caddy:wx /etc/caddy
 ```
+
+Verify the ACL:
+
+```bash
+getfacl /etc/caddy
+```
+
+On startup, the backend should log:
+
+```
+[API] Atomic writes enabled (directory '/etc/caddy' is writable).
+```
+
+> **Note:** granting `wx` on `/etc/caddy` lets the backend user create/delete/rename entries in that directory (standard Unix semantics). This is acceptable when the directory only contains the Caddyfile. For stronger isolation, run the backend as a dedicated system user and grant the ACL to that user only (this belongs to the security hardening). If the directory is not writable, the backend logs a warning at startup and falls back to a non-atomic in-place write.
 
 ### 3. Start the Backend API Process
 In a terminal, navigate to this `caddy-editor` directory and run the Python backend. Specify the path to your actual Caddyfile.
 
 ```bash
-python server.py --config "/etc/caddy/Caddyfile" --port 8080 --title "My Server Editor"
+python3 server.py --config "/etc/caddy/Caddyfile" --port 8080 --title "My Server Editor"
 ```
 *Note: Make sure the port used here matches the `reverse_proxy` port specified in your Caddy config. The `--title` flag is optional and changes the frontend header text.*
 
